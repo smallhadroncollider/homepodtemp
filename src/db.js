@@ -79,6 +79,12 @@ export function openDatabase(path) {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS icloud_pending_days (
+      location_id INTEGER NOT NULL REFERENCES locations(id),
+      day TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (location_id, day)
+    );
   `);
 
   const insertLocation = db.prepare('INSERT OR IGNORE INTO locations (name) VALUES (?)');
@@ -100,6 +106,31 @@ export function openDatabase(path) {
   const upsertSetting = db.prepare(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
   );
+  const deleteSetting = db.prepare('DELETE FROM settings WHERE key = ?');
+  const markDayPending = db.prepare(`
+    INSERT INTO icloud_pending_days (location_id, day)
+    VALUES (?, strftime('%Y-%m-%d', ?, 'unixepoch'))
+    ON CONFLICT (location_id, day) DO UPDATE SET revision = revision + 1`);
+  const markAllDaysPending = db.prepare(`
+    INSERT INTO icloud_pending_days (location_id, day)
+    SELECT DISTINCT location_id, strftime('%Y-%m-%d', recorded_at, 'unixepoch')
+    FROM temperatures
+    WHERE true
+    ON CONFLICT (location_id, day) DO UPDATE SET revision = revision + 1`);
+  const selectPendingDays = db.prepare(`
+    SELECT p.location_id, l.name AS location, p.day, p.revision
+    FROM icloud_pending_days p JOIN locations l ON l.id = p.location_id
+    ORDER BY p.day DESC, p.location_id
+    LIMIT ?`);
+  const countPendingDays = db.prepare('SELECT COUNT(*) AS count FROM icloud_pending_days');
+  const deletePendingDay = db.prepare(
+    'DELETE FROM icloud_pending_days WHERE location_id = ? AND day = ? AND revision = ?',
+  );
+  const selectDayReadings = db.prepare(`
+    SELECT recorded_at, celsius
+    FROM temperatures
+    WHERE location_id = ? AND recorded_at >= ? AND recorded_at < ?
+    ORDER BY recorded_at, id`);
   const selectBuckets = {
     minute: db.prepare(BUCKET_SQL.minute),
     hour: db.prepare(BUCKET_SQL.hour),
@@ -112,6 +143,7 @@ export function openDatabase(path) {
     addReading(location, celsius, recordedAt) {
       insertLocation.run(location);
       const row = selectLocation.get(location);
+      markDayPending.run(row.id, recordedAt);
       insertTemperature.run(row.id, celsius, recordedAt);
       return { location: row.name, celsius, recorded_at: recordedAt };
     },
@@ -149,6 +181,33 @@ export function openDatabase(path) {
 
     setSetting(key, value) {
       upsertSetting.run(key, String(value));
+    },
+
+    deleteSetting(key) {
+      deleteSetting.run(key);
+    },
+
+    markAllDaysPending() {
+      markAllDaysPending.run();
+    },
+
+    pendingDays(limit) {
+      return selectPendingDays.all(limit).map((row) => ({ ...row }));
+    },
+
+    pendingDayCount() {
+      return countPendingDays.get().count;
+    },
+
+    clearPendingDay(locationId, day, revision) {
+      deletePendingDay.run(locationId, day, revision);
+    },
+
+    dayReadings(locationId, day) {
+      const midnight = Date.parse(`${day}T00:00:00Z`) / 1000;
+      return selectDayReadings
+        .all(locationId, midnight, midnight + 24 * 60 * 60)
+        .map((row) => ({ ...row }));
     },
 
     close() {

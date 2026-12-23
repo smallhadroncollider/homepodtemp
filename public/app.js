@@ -42,12 +42,20 @@ const intervalInput = document.getElementById('interval');
 const settingsStatus = document.getElementById('settings-status');
 const ticks = document.getElementById('ticks');
 
+const icloudCard = document.getElementById('icloud');
+const icloudState = document.getElementById('icloud-state');
+const icloudDetail = document.getElementById('icloud-detail');
+const icloudError = document.getElementById('icloud-error');
+const icloudConnect = document.getElementById('icloud-connect');
+const icloudDisconnect = document.getElementById('icloud-disconnect');
+
 let bucket = localStorage.getItem('bucket') ?? 'hour';
 if (!Object.hasOwn(RANGE_LABELS, bucket)) {
   bucket = 'hour';
 }
 let colourByLocationId = new Map();
 let current = null;
+let signInWindow = null;
 
 function colourFor(locationId) {
   return colourByLocationId.get(locationId) ?? 'var(--series-other)';
@@ -381,6 +389,31 @@ async function loadStatus() {
   ticks.textContent = `Last fired: ${last}. Next: ${next}.`;
 }
 
+function renderICloud(status) {
+  icloudCard.hidden = status.state === 'off';
+  if (status.state === 'off') {
+    return;
+  }
+  const connected = status.state === 'connected';
+  icloudConnect.hidden = connected;
+  icloudDisconnect.hidden = !connected;
+  icloudError.textContent = status.error ?? '';
+  if (!connected) {
+    icloudState.textContent = 'Not connected. Tick "Keep me signed in" when you sign in.';
+    icloudDetail.textContent = '';
+    return;
+  }
+  icloudState.textContent = `Connected since ${new Date(status.signedInAt).toLocaleString()}.`;
+  const synced = status.syncedAt === null ? 'not yet' : new Date(status.syncedAt).toLocaleString();
+  const renewed = status.renewedAt === null ? 'not yet' : new Date(status.renewedAt).toLocaleString();
+  icloudDetail.textContent = `Last upload: ${synced}. Sign-in last renewed: ${renewed}. Days waiting to upload: ${status.pendingDays}.`;
+}
+
+async function loadICloud() {
+  const response = await fetch('/api/icloud');
+  renderICloud(await response.json());
+}
+
 for (const button of buttons) {
   button.addEventListener('click', () => {
     bucket = button.dataset.bucket;
@@ -405,8 +438,55 @@ settingsForm.addEventListener('submit', async (event) => {
   }
 });
 
+icloudConnect.addEventListener('click', async () => {
+  icloudError.textContent = '';
+  signInWindow = window.open('', 'icloud-sign-in', 'width=700,height=700');
+  if (signInWindow === null) {
+    icloudError.textContent = 'Allow pop-ups for this page, then try again.';
+    return;
+  }
+  const response = await fetch('/api/icloud/sign-in', { method: 'POST' });
+  const body = await response.json();
+  if (!response.ok) {
+    signInWindow.close();
+    icloudError.textContent = body.error;
+    return;
+  }
+  signInWindow.location.href = body.url;
+});
+
+window.addEventListener('message', async (event) => {
+  if (signInWindow === null || event.source !== signInWindow) {
+    return;
+  }
+  const token = event.data?.ckWebAuthToken ?? event.data?.ckSession;
+  if (typeof token !== 'string') {
+    return;
+  }
+  signInWindow.close();
+  signInWindow = null;
+  const response = await fetch('/api/icloud/token', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  const body = await response.json();
+  if (response.ok) {
+    renderICloud(body);
+  } else {
+    icloudError.textContent = body.error;
+  }
+});
+
+icloudDisconnect.addEventListener('click', async () => {
+  const response = await fetch('/api/icloud', { method: 'DELETE' });
+  renderICloud(await response.json());
+});
+
 new ResizeObserver(renderPlot).observe(plot);
 setInterval(loadReadings, 60 * 1000);
 setInterval(loadStatus, 30 * 1000);
+setInterval(loadICloud, 30 * 1000);
 loadReadings();
 loadStatus();
+loadICloud();

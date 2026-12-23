@@ -326,6 +326,16 @@ input[type='number'] {
   background: var(--surface-1);
 }
 
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+button[hidden] {
+  display: none;
+}
+
 .pincode {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;

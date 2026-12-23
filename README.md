@@ -21,6 +21,9 @@ npm start
 | `HAP_PORT` | `51900` | HomeKit accessory |
 | `INTERVAL_SECONDS` | `300` | used until an interval is saved from the web page |
 | `ACCESSORY_NAME` | `Temperature Trigger` | changing it after pairing creates a new accessory |
+| `CLOUDKIT_CONTAINER` | unset | such as `iCloud.com.example.homepodtemp`; iCloud upload is off until this and the token are set |
+| `CLOUDKIT_API_TOKEN` | unset | API token for the container |
+| `CLOUDKIT_ENVIRONMENT` | `development` | `development` or `production`; each has its own API token |
 | `TZ` | system | time zone used to group readings into days, weeks and months |
 
 HomeKit discovery needs the container on the host network.
@@ -35,6 +38,25 @@ HomeKit discovery needs the container on the host network.
    - Get the state of Home → the HomePod's temperature sensor → Current Temperature
    - Get Contents of URL → `http://<server>:8585/api/readings`, Method POST, Request Body JSON, with `location` (text, the room name) and `temperature` (the value from the previous action)
 
+## iCloud upload
+
+Copies readings to your private CloudKit database so an app can read them away from home. Needs a paid Apple Developer account.
+
+1. Create an iCloud container in the developer portal, or in Xcode under Signing & Capabilities → iCloud → CloudKit.
+2. In CloudKit Console, choose the container and the Development environment, then create an API token with the "Post Message" sign-in callback.
+3. Start the server with `CLOUDKIT_CONTAINER` and `CLOUDKIT_API_TOKEN` set.
+4. Open the web page, choose Connect iCloud, sign in and tick "Keep me signed in".
+
+Each request uses up the sign-in token and returns the next one. The current token is stored in the SQLite database, so keep `DATA_DIR` private and never run two servers from copies of it. If the sign-in ends, readings wait in SQLite until you connect again. The web page shows when it was last renewed.
+
+Records go in the `Temperatures` zone with type `RoomDay`, one per room per UTC day:
+
+| Field | |
+| --- | --- |
+| `room` | room name |
+| `day` | `2026-12-23` |
+| `readings` | JSON text, `[[seconds since midnight UTC, °C], ...]` |
+
 ## API
 
 ```sh
@@ -48,8 +70,12 @@ curl -X POST http://localhost:8585/api/readings \
 - `GET /api/readings?bucket=minute|hour|day|week|month` – averages per location
 - `GET /api/latest` – newest reading per location
 - `GET /api/status` – interval, last and next trigger time, pairing code
+- `GET /api/icloud` – iCloud connection and upload state
+- `POST /api/icloud/sign-in` – Apple sign-in page address
+- `PUT /api/icloud/token` – `{"token": "..."}`, sent by the web page after sign-in
+- `DELETE /api/icloud` – disconnect; records already in iCloud stay there
 - `PUT /api/settings` – `{"intervalSeconds": 300}` (10 to 86400)
 
 ## Database
 
-`locations (id, name)`, `temperatures (id, location_id, celsius, recorded_at)` with `recorded_at` in Unix seconds, and `settings (key, value)` for the interval and HomeKit identity.
+`locations (id, name)`, `temperatures (id, location_id, celsius, recorded_at)` with `recorded_at` in Unix seconds, `settings (key, value)` for the interval, HomeKit identity and iCloud sign-in, and `icloud_pending_days (location_id, day, revision)` for days waiting to upload.

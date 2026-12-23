@@ -51,7 +51,7 @@ function parseFields(request, body) {
   }
 }
 
-export function createHttpServer({ db, ticker, homekit, now = () => Date.now(), log = console.log }) {
+export function createHttpServer({ db, ticker, homekit, icloud = null, now = () => Date.now(), log = console.log }) {
   async function handle(request, response) {
     const url = new URL(request.url, 'http://localhost');
 
@@ -96,6 +96,9 @@ export function createHttpServer({ db, ticker, homekit, now = () => Date.now(), 
       }
       const reading = db.addReading(location, celsius, Math.floor(now() / 1000));
       log(`Reading from ${sender}: ${reading.location} ${celsius} °C`);
+      if (icloud !== null) {
+        icloud.readingAdded();
+      }
       sendJson(response, 201, reading);
       return;
     }
@@ -145,6 +148,45 @@ export function createHttpServer({ db, ticker, homekit, now = () => Date.now(), 
       db.setSetting('interval_seconds', intervalSeconds);
       ticker.setIntervalSeconds(intervalSeconds);
       sendJson(response, 200, ticker.status());
+      return;
+    }
+
+    if (request.method === 'GET' && url.pathname === '/api/icloud') {
+      sendJson(response, 200, icloud === null ? { state: 'off' } : icloud.status());
+      return;
+    }
+
+    if (icloud !== null && request.method === 'POST' && url.pathname === '/api/icloud/sign-in') {
+      try {
+        sendJson(response, 200, { url: await icloud.getSignInUrl() });
+      } catch (error) {
+        log(`iCloud sign-in page unavailable: ${error.message}`);
+        sendJson(response, 502, { error: `iCloud sign-in page unavailable: ${error.message}` });
+      }
+      return;
+    }
+
+    if (icloud !== null && request.method === 'PUT' && url.pathname === '/api/icloud/token') {
+      if (!/^application\/json\s*(;|$)/i.test(request.headers['content-type'] ?? '')) {
+        sendJson(response, 415, { error: 'Content-Type must be application/json' });
+        return;
+      }
+      const body = await readBody(request);
+      if (body === null) {
+        sendJson(response, 413, { error: 'Body too large' });
+        return;
+      }
+      const fields = parseFields(request, body);
+      if (fields === null || typeof fields.token !== 'string' || fields.token === '') {
+        sendJson(response, 400, { error: 'token must be text' });
+        return;
+      }
+      sendJson(response, 200, await icloud.connect(fields.token));
+      return;
+    }
+
+    if (icloud !== null && request.method === 'DELETE' && url.pathname === '/api/icloud') {
+      sendJson(response, 200, await icloud.disconnect());
       return;
     }
 
