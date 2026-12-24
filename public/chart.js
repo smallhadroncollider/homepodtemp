@@ -107,6 +107,38 @@ export function splitSegments(points, gapMs) {
   return segments;
 }
 
+export function typicalGap(points, shortestGapMs) {
+  const spacings = [];
+  for (let index = 1; index < points.length; index += 1) {
+    spacings.push(points[index].x - points[index - 1].x);
+  }
+  if (spacings.length === 0) {
+    return shortestGapMs;
+  }
+  spacings.sort((a, b) => a - b);
+  return Math.max(shortestGapMs, spacings[Math.floor(spacings.length / 2)] * 2.5);
+}
+
+export function valueAt(points, x, gapMs, holdMs) {
+  const next = points.findIndex((point) => point.x >= x);
+  if (next === -1) {
+    const last = points[points.length - 1];
+    return last !== undefined && x - last.x <= holdMs ? last.y : null;
+  }
+  if (points[next].x === x) {
+    return points[next].y;
+  }
+  if (next === 0) {
+    return null;
+  }
+  const before = points[next - 1];
+  const after = points[next];
+  if (after.x - before.x > gapMs) {
+    return null;
+  }
+  return before.y + ((x - before.x) / (after.x - before.x)) * (after.y - before.y);
+}
+
 export function linePath(points, xScale, yScale) {
   return points
     .map((point, index) => {
@@ -143,4 +175,12 @@ export function formatAge(seconds) {
   }
   const days = Math.floor(seconds / (24 * 60 * 60));
   return days === 1 ? '1 day ago' : `${days} days ago`;
+}
+
+export function seriesStyle(index) {
+  const dashes = ['', '6 4', '2 3'];
+  return {
+    colour: `var(--series-${(index % 8) + 1})`,
+    dash: dashes[Math.floor(index / 8) % dashes.length],
+  };
 }

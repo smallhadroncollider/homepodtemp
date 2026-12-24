@@ -6,9 +6,12 @@ import {
   linePath,
   nearestPoint,
   niceTicks,
+  seriesStyle,
   splitSegments,
   temperatureAxis,
   timeTicks,
+  typicalGap,
+  valueAt,
 } from '../public/chart.js';
 
 const MINUTE = 60 * 1000;
@@ -176,4 +179,44 @@ test('temperatureAxis uses wider steps for a wide range', () => {
   assert.equal(axis.min, -11);
   assert.equal(axis.max, 36);
   assert.deepEqual(axis.ticks, [-10, 0, 10, 20, 30]);
+});
+
+test('seriesStyle gives 24 rooms a different colour and dash', () => {
+  assert.deepEqual(seriesStyle(0), { colour: 'var(--series-1)', dash: '' });
+  assert.deepEqual(seriesStyle(7), { colour: 'var(--series-8)', dash: '' });
+  assert.deepEqual(seriesStyle(8), { colour: 'var(--series-1)', dash: '6 4' });
+  const styles = Array.from({ length: 24 }, (_, index) => JSON.stringify(seriesStyle(index)));
+  assert.equal(new Set(styles).size, 24);
+});
+
+test('typicalGap widens for a series with sparse readings', () => {
+  const points = [{ x: 0 }, { x: 15 * MINUTE }, { x: 30 * MINUTE }, { x: 120 * MINUTE }];
+  assert.equal(typicalGap(points, 5 * MINUTE), 37.5 * MINUTE);
+});
+
+test('typicalGap is never shorter than the given gap', () => {
+  assert.equal(typicalGap([{ x: 0 }, { x: MINUTE }], 5 * MINUTE), 5 * MINUTE);
+  assert.equal(typicalGap([{ x: 0 }], 5 * MINUTE), 5 * MINUTE);
+  assert.equal(typicalGap([], 5 * MINUTE), 5 * MINUTE);
+});
+
+test('valueAt reads along the line between two points', () => {
+  const points = [{ x: 0, y: 8 }, { x: 10, y: 10 }];
+  assert.equal(valueAt(points, 0, 20, 0), 8);
+  assert.equal(valueAt(points, 5, 20, 0), 9);
+  assert.equal(valueAt(points, 10, 20, 0), 10);
+});
+
+test('valueAt holds the last value only for the time given', () => {
+  const points = [{ x: 0, y: 8 }, { x: 10, y: 10 }];
+  assert.equal(valueAt(points, 30, 20, 20), 10);
+  assert.equal(valueAt(points, 31, 20, 20), null);
+  assert.equal(valueAt(points, 11, 20, 0), null);
+});
+
+test('valueAt is empty in a gap, before the first point and with no points', () => {
+  const points = [{ x: 0, y: 8 }, { x: 100, y: 10 }];
+  assert.equal(valueAt(points, 50, 20, 20), null);
+  assert.equal(valueAt(points, -1, 20, 20), null);
+  assert.equal(valueAt([], 0, 20, 20), null);
 });

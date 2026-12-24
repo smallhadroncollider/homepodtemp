@@ -156,3 +156,21 @@ test('settings are null until set and can be overwritten', () => {
   assert.equal(db.getSetting('interval_seconds'), '60');
   db.close();
 });
+
+test('firstReadingAt and lastReadingAt are empty with no readings', () => {
+  const db = openDatabase(':memory:');
+  assert.equal(db.firstReadingAt(), null);
+  assert.equal(db.lastReadingAt('Outside'), null);
+  db.close();
+});
+
+test('firstReadingAt covers every location and lastReadingAt only one', () => {
+  const db = openDatabase(':memory:');
+  db.addReading('Outside', 8, at('2026-12-21T12:15:00Z'));
+  db.addReading('Outside', 7, at('2026-12-21T12:00:00Z'));
+  db.addReading('Bedroom', 18, at('2026-12-21T11:00:00Z'));
+  db.addReading('Bedroom', 18, at('2026-12-21T13:00:00Z'));
+  assert.equal(db.firstReadingAt(), at('2026-12-21T11:00:00Z'));
+  assert.equal(db.lastReadingAt('Outside'), at('2026-12-21T12:15:00Z'));
+  db.close();
+});

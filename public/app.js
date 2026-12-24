@@ -3,22 +3,15 @@ import {
   linearScale,
   linePath,
   nearestPoint,
+  seriesStyle,
   splitSegments,
   temperatureAxis,
   timeTicks,
+  typicalGap,
+  valueAt,
 } from '/chart.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const SERIES_COLOURS = [
-  'var(--series-1)',
-  'var(--series-2)',
-  'var(--series-3)',
-  'var(--series-4)',
-  'var(--series-5)',
-  'var(--series-6)',
-  'var(--series-7)',
-  'var(--series-8)',
-];
 const RANGE_LABELS = {
   minute: 'Per minute, last 6 hours',
   hour: 'Per hour, last 3 days',
@@ -53,12 +46,12 @@ let bucket = localStorage.getItem('bucket') ?? 'hour';
 if (!Object.hasOwn(RANGE_LABELS, bucket)) {
   bucket = 'hour';
 }
-let colourByLocationId = new Map();
+let styleByLocationId = new Map();
 let current = null;
 let signInWindow = null;
 
-function colourFor(locationId) {
-  return colourByLocationId.get(locationId) ?? 'var(--series-other)';
+function styleFor(locationId) {
+  return styleByLocationId.get(locationId) ?? seriesStyle(0);
 }
 
 function svg(name, attributes) {
@@ -80,9 +73,11 @@ function el(name, className, text) {
   return element;
 }
 
-function swatch(className, colour) {
-  const element = el('span', className);
-  element.style.background = colour;
+function swatch(style) {
+  const element = svg('svg', { class: 'swatch', viewBox: '0 0 22 4', 'aria-hidden': 'true' });
+  element.append(
+    svg('line', { x1: 0, x2: 22, y1: 2, y2: 2, stroke: style.colour, 'stroke-dasharray': style.dash }),
+  );
   return element;
 }
 
@@ -140,7 +135,7 @@ function renderLegend(series) {
   }
   for (const entry of series) {
     const item = el('span', 'legend-item');
-    item.append(swatch('swatch-line', entry.colour), el('span', '', entry.name));
+    item.append(swatch(entry), el('span', '', entry.name));
     legend.append(item);
   }
 }
@@ -246,7 +241,7 @@ function renderPlot() {
   plot.append(crosshair);
 
   for (const entry of series) {
-    for (const segment of splitSegments(entry.points, gapMs)) {
+    for (const segment of splitSegments(entry.points, typicalGap(entry.points, gapMs))) {
       if (segment.length === 1) {
         plot.append(
           svg('circle', {
@@ -263,6 +258,8 @@ function renderPlot() {
             class: 'series',
             d: linePath(segment, xScale, yScale),
             stroke: entry.colour,
+            'stroke-dasharray': entry.dash,
+            'stroke-linecap': entry.dash === '' ? 'round' : 'butt',
           }),
         );
       }
@@ -284,8 +281,12 @@ function renderPlot() {
     hoverDots.replaceChildren();
     tooltip.replaceChildren(el('div', 'tooltip-title', formatBucket(snapped.bucket)));
     for (const entry of series) {
-      const point = entry.points.find((candidate) => candidate.bucket === snapped.bucket);
-      if (!point) {
+      const entryGapMs = typicalGap(entry.points, gapMs);
+      const point = entry.points.find((candidate) => candidate.bucket === snapped.bucket) ?? {
+        x: snapped.x,
+        y: valueAt(entry.points, snapped.x, entryGapMs, bucket === 'minute' ? entryGapMs : 0),
+      };
+      if (point.y === null) {
         continue;
       }
       hoverDots.append(
@@ -299,7 +300,7 @@ function renderPlot() {
       );
       const row = el('div', 'tooltip-row');
       row.append(
-        swatch('swatch-line', entry.colour),
+        swatch(entry),
         el('span', 'tooltip-value', formatCelsius(point.y)),
         el('span', 'tooltip-name', entry.name),
       );
@@ -328,7 +329,7 @@ function renderTiles(latest) {
   for (const reading of latest) {
     const tile = el('div', 'tile');
     const label = el('div', 'tile-label');
-    label.append(swatch('swatch-dot', colourFor(reading.location_id)), el('span', '', reading.location));
+    label.append(swatch(styleFor(reading.location_id)), el('span', '', reading.location));
     tile.append(
       label,
       el('div', 'tile-value', formatCelsius(reading.celsius)),
@@ -353,14 +354,12 @@ async function loadReadings() {
   if (requested !== bucket) {
     return;
   }
-  colourByLocationId = new Map(
-    latest.locations
-      .slice(0, SERIES_COLOURS.length)
-      .map((reading, index) => [reading.location_id, SERIES_COLOURS[index]]),
+  styleByLocationId = new Map(
+    latest.locations.map((reading, index) => [reading.location_id, seriesStyle(index)]),
   );
   const series = readings.locations.map((location) => ({
     name: location.name,
-    colour: colourFor(location.id),
+    ...styleFor(location.id),
     points: location.points.map((point) => ({
       x: point.at * 1000,
       y: point.avg,

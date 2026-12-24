@@ -4,6 +4,7 @@ import { openDatabase } from './db.js';
 import { createHttpServer } from './http.js';
 import { createICloudSync } from './icloud.js';
 import { createTriggerSwitch, generatePincode, generateUsername } from './homekit.js';
+import { createOutsideTracker, parseCoordinate } from './outside.js';
 import { createTicker, parseIntervalSeconds } from './ticker.js';
 
 const dataDir = process.env.DATA_DIR ?? './data';
@@ -13,6 +14,8 @@ const accessoryName = process.env.ACCESSORY_NAME ?? 'Temperature Trigger';
 const cloudKitContainer = process.env.CLOUDKIT_CONTAINER ?? '';
 const cloudKitApiToken = process.env.CLOUDKIT_API_TOKEN ?? '';
 const cloudKitEnvironment = process.env.CLOUDKIT_ENVIRONMENT ?? 'development';
+const outsideLatitude = parseCoordinate(process.env.OUTSIDE_LATITUDE, 90);
+const outsideLongitude = parseCoordinate(process.env.OUTSIDE_LONGITUDE, 180);
 const defaultIntervalSeconds = parseIntervalSeconds(process.env.INTERVAL_SECONDS ?? '300') ?? 300;
 
 mkdirSync(join(dataDir, 'hap'), { recursive: true });
@@ -44,6 +47,20 @@ if (cloudKitContainer !== '' && cloudKitApiToken !== '') {
   });
 }
 
+let outside = null;
+if (outsideLatitude !== null && outsideLongitude !== null) {
+  outside = createOutsideTracker({
+    db,
+    latitude: outsideLatitude,
+    longitude: outsideLongitude,
+    onReadings() {
+      if (icloud !== null) {
+        icloud.readingAdded();
+      }
+    },
+  });
+}
+
 const trigger = createTriggerSwitch({ name: accessoryName, pulseMs: 3000 });
 const ticker = createTicker({ intervalSeconds, onTick: () => trigger.pulse() });
 const server = createHttpServer({
@@ -58,6 +75,9 @@ ticker.start();
 if (icloud !== null) {
   icloud.start();
 }
+if (outside !== null) {
+  outside.start();
+}
 server.listen(httpPort, () => {
   console.log(`HTTP on :${httpPort}, HomeKit "${accessoryName}" on :${hapPort}, pairing code ${pincode}`);
   console.log(`Trigger fires every ${intervalSeconds}s`);
@@ -65,6 +85,9 @@ server.listen(httpPort, () => {
 
 async function shutdown() {
   ticker.stop();
+  if (outside !== null) {
+    outside.stop();
+  }
   server.close();
   await trigger.unpublish();
   if (icloud !== null) {

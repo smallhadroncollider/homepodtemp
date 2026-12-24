@@ -102,6 +102,11 @@ export function openDatabase(path) {
       LIMIT 1
     )
     ORDER BY l.id`);
+  const selectFirstReadingAt = db.prepare('SELECT MIN(recorded_at) AS at FROM temperatures');
+  const selectLastReadingAt = db.prepare(`
+    SELECT MAX(t.recorded_at) AS at
+    FROM temperatures t JOIN locations l ON l.id = t.location_id
+    WHERE l.name = ?`);
   const selectSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
   const upsertSetting = db.prepare(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
@@ -150,6 +155,14 @@ export function openDatabase(path) {
 
     latest() {
       return selectLatest.all().map((row) => ({ ...row }));
+    },
+
+    firstReadingAt() {
+      return selectFirstReadingAt.get().at;
+    },
+
+    lastReadingAt(location) {
+      return selectLastReadingAt.get(location).at;
     },
 
     series(bucket, now) {
